@@ -3,7 +3,28 @@ const multer = require('multer');
 const cors = require('cors');
 const path = require('path');
 const mongoose = require('mongoose');
+const crypto=require('crypto');
+const fs=require('fs');
 
+
+function getimage(filePath) {
+    const buffer = fs.readFileSync(filePath);
+
+    return crypto.createHash('md5')
+        .update(buffer)
+        .digest('hex');
+}
+
+function findduplicate(newItem, existingitems) {
+    const sameLocation = existingitems.filter(
+        (i) => i.location.trim().toLowerCase() ===
+               newItem.location.trim().toLowerCase()
+    );
+
+    return sameLocation.find(
+        (i) => i.imageHash === newItem.imageHash
+    ) || null;
+}
 // connect to local MongoDB
 mongoose.connect('mongodb://127.0.0.1:27017/campus-lost-found')
     .then(() => console.log('Connected to MongoDB!'))
@@ -11,10 +32,11 @@ mongoose.connect('mongodb://127.0.0.1:27017/campus-lost-found')
 
 // create a blueprint for our database items
 const itemSchema = new mongoose.Schema({
-    imageName: String, // matches the file in the uploads folder
+    imageName: String,
     finderName: String,
     phone: String,
-    location: String
+    location: String,
+    imageHash: String
 });
 const FoundItem = mongoose.model('FoundItem', itemSchema);
 
@@ -27,7 +49,6 @@ app.use(express.static('public')); // this tells Node to serve your HTML CSS fro
 // standard middleware
 app.use(cors());
 app.use(express.static('public'));
-
 // this unlocks the folder so the website can see the pictures!
 app.use('/uploads', express.static('uploads'));
 
@@ -44,33 +65,76 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage: storage });
 // API Route 1-Handle Found item uploads
+
 app.post('/upload-found', upload.single('found-image'), async (req, res) => {
-    if (!req.file) return res.status(400).send('No image uploaded.');
+
+    if (!req.file) {
+        return res.status(400).json({
+            message: 'No image uploaded'
+        });
+    }
+
     const imagePath = req.file.path;
     const filename = req.file.filename;
 
     try {
-        //  save contact info to mongodb
+        // Step 1: Generate image hash
+        const imageHash = getimage(imagePath);
+
+        // Step 2: Check whether image already exists
+        const existingImage = await FoundItem.findOne({
+            imageHash: imageHash
+        });
+
+        // Step 3: If image exists, send message
+        if (existingImage) {
+            return res.status(409).json({
+                duplicate: true,
+                message: 'Image already present in database'
+            });
+        }
+
+        // Step 4: Save new image details
         const newItem = new FoundItem({
             imageName: filename,
-            finderName: req.body.finderName, 
+            finderName: req.body.finderName,
             phone: req.body.phone,
-            location: req.body.location
+            location: req.body.location,
+            imageHash: imageHash
         });
+
         await newItem.save();
-        console.log(`Saved item to Database: ${filename}`);
 
-        // tell Python to SAVE the math fingerprint
-        const pythonProcess = spawn('python', ['matcher.py', 'save', imagePath]);
+        // Step 5: Save image to Python ML dataset
+        const pythonProcess = spawn('python', [
+            'matcher.py',
+            'save',
+            imagePath
+        ]);
 
-        pythonProcess.on('close', () => {
-            res.json({ message: 'Found item saved to DB and ML dataset!' });
+        pythonProcess.on('close', (code) => {
+            if (code !== 0) {
+                return res.status(500).json({
+                    message: 'Database saved, but Python processing failed'
+                });
+            }
+
+            res.json({
+                duplicate: false,
+                message: 'Found item successfully saved!'
+            });
         });
+
     } catch (err) {
         console.error(err);
-        res.status(500).send('Database error');
+
+        res.status(500).json({
+            message: 'Server error'
+        });
     }
 });
+
+
 // API Route 2-Handle Lost item uploads->search
 app.post('/upload-lost', upload.single('lost-image'), (req, res) => {
     if (!req.file) return res.status(400).send('No image uploaded.');

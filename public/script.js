@@ -1,15 +1,15 @@
 // Handle Found Item
+
+// Handle Found Item
 document.getElementById('found-form').addEventListener('submit', async function(event) {
     event.preventDefault();
+
     const fileInput = document.getElementById('found-image');
-    
+
     if (fileInput.files.length > 0) {
         const formData = new FormData();
-        
-        // append the image
+
         formData.append('found-image', fileInput.files[0]);
-        
-        // append the new text data for the database
         formData.append('finderName', document.getElementById('finder-name').value);
         formData.append('phone', document.getElementById('finder-phone').value);
         formData.append('location', document.getElementById('found-location').value);
@@ -19,16 +19,38 @@ document.getElementById('found-form').addEventListener('submit', async function(
                 method: 'POST',
                 body: formData
             });
-            await response.json();
-            alert("Success! Item added to the Database and ML system."); 
-            
-            // clear the form
-            document.getElementById('found-form').reset(); 
+
+            const data = await response.json();
+
+            console.log("Server response:", data);
+            console.log("Duplicate status:", data.duplicate);
+
+            if (data.duplicate === true) {
+                alert('Image already present in database!');
+                return;
+            }           
+
+            // Check for other errors
+            if (!response.ok) {
+                alert(data.message || 'Upload failed!');
+                return;
+            }
+
+            // Successful upload
+            alert('Success! Item added to the Database and ML system.');
+
+            // Clear the form
+            document.getElementById('found-form').reset();
+
         } catch (error) {
-            console.error("Error uploading:", error);
+            console.error('Error uploading:', error);
+            alert('Something went wrong while uploading.');
         }
+    } else {
+        alert('Please select an image first.');
     }
 });
+
 // handle Lost Item (Search)
 document.getElementById('lost-form').addEventListener('submit', async function(event) {
     event.preventDefault();
